@@ -1,12 +1,14 @@
 /**
  * Authentication context for managing user state.
  *
- * Provides authentication state and methods to all components.
+ * With httpOnly cookies, the frontend never touches tokens directly.
+ * We just call /auth/me on mount — if the cookie is valid, we get
+ * the user back. If not, the user isn't logged in.
  */
 
 import React, { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { authApi } from '../api/client';
+import { authApi, API_BASE_URL } from '../api/client';
 import type { User, LoginRequest, RegisterRequest } from '../types';
 
 interface AuthContextType {
@@ -14,7 +16,8 @@ interface AuthContextType {
   loading: boolean;
   login: (credentials: LoginRequest) => Promise<void>;
   register: (data: RegisterRequest) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
+  loginWithGoogle: () => void;
   isAuthenticated: boolean;
 }
 
@@ -24,11 +27,6 @@ interface AuthProviderProps {
   children: ReactNode;
 }
 
-/**
- * Authentication provider component.
- *
- * Wraps the application and provides authentication state.
- */
 export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -36,33 +34,30 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   /**
    * Check authentication status on mount.
+   *
+   * No localStorage check needed — we just call /auth/me.
+   * If the httpOnly cookie is present and valid, we get the user.
+   * If not (expired, missing, etc.), we silently treat them as logged out.
    */
   useEffect(() => {
     const checkAuth = async () => {
-      const token = localStorage.getItem('access_token');
-
-      if (token) {
-        try {
-          const currentUser = await authApi.getCurrentUser();
-          setUser(currentUser);
-        } catch (error) {
-          console.error('Failed to fetch user:', error);
-          localStorage.removeItem('access_token');
-        }
+      try {
+        const currentUser = await authApi.getCurrentUser();
+        setUser(currentUser);
+      } catch {
+        // Not authenticated — that's fine, user will see login page
+        setUser(null);
       }
-
       setLoading(false);
     };
 
     checkAuth();
   }, []);
 
-  /**
-   * Login with email and password.
-   */
   const login = async (credentials: LoginRequest): Promise<void> => {
     try {
       await authApi.login(credentials);
+      // Cookies are set by the backend — now fetch the user profile
       const currentUser = await authApi.getCurrentUser();
       setUser(currentUser);
       navigate('/dashboard');
@@ -72,27 +67,30 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     }
   };
 
-  /**
-   * Register new user account.
-   */
   const register = async (data: RegisterRequest): Promise<void> => {
     try {
+      // Register sets cookies too, so user is immediately authenticated
       await authApi.register(data);
-      // Auto-login after registration
-      await login({ username: data.email, password: data.password });
+      const currentUser = await authApi.getCurrentUser();
+      setUser(currentUser);
+      navigate('/dashboard');
     } catch (error) {
       console.error('Registration failed:', error);
       throw error;
     }
   };
 
-  /**
-   * Logout and clear user state.
-   */
-  const logout = (): void => {
-    authApi.logout();
+  const logout = async (): Promise<void> => {
+    await authApi.logout();
     setUser(null);
     navigate('/login');
+  };
+
+  const loginWithGoogle = (): void => {
+    // Redirect the browser to the backend's Google OAuth endpoint.
+    // The backend builds the Google login URL and handles the entire flow —
+    // the frontend just needs to send the user there.
+    window.location.href = `${API_BASE_URL}/api/v1/auth/google`;
   };
 
   const value: AuthContextType = {
@@ -101,17 +99,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     login,
     register,
     logout,
+    loginWithGoogle,
     isAuthenticated: !!user,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
-/**
- * Hook to access authentication context.
- *
- * @throws Error if used outside AuthProvider
- */
 export const useAuth = (): AuthContextType => {
   const context = useContext(AuthContext);
 

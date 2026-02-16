@@ -1,13 +1,15 @@
 """
 Security utilities for authentication and authorization.
 
-Handles password hashing, JWT token generation, and validation.
+Handles password hashing, JWT token generation (access + refresh), and cookie management.
 """
 
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from fastapi import Response
 from jose import jwt
 from passlib.context import CryptContext
 
@@ -15,53 +17,29 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+
 def _create_password_context() -> CryptContext:
-    """
-    Create password hashing context with fallback strategies for bcrypt compatibility.
-    
-    Returns:
-        CryptContext: Configured password context
-        
-    Raises:
-        RuntimeError: If no compatible password hashing method can be initialized
-    """
+    """Create password hashing context with bcrypt."""
     try:
-        # Primary: bcrypt with explicit configuration
         context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-        # Test the context works
         test_hash = context.hash("test")
         context.verify("test", test_hash)
         logger.info("Password hashing initialized successfully with bcrypt")
         return context
     except Exception as e:
-        logger.error(
-            "Failed to initialize bcrypt password hashing",
-            extra={
-                "error": str(e),
-                "resolution_steps": [
-                    "Check bcrypt version compatibility (recommended: bcrypt==4.0.1)",
-                    "Try downgrading to bcrypt==3.2.0 if issues persist",
-                    "Consider switching to Argon2: pip install passlib[argon2]",
-                    "Verify no conflicting bcrypt installations"
-                ]
-            }
-        )
+        logger.error(f"Failed to initialize bcrypt password hashing: {e}")
         raise RuntimeError(f"Password hashing initialization failed: {e}")
 
-# Initialize password hashing context with error handling
+
 pwd_context = _create_password_context()
 
 
 def create_access_token(subject: str | Any, expires_delta: timedelta | None = None) -> str:
     """
-    Generate JWT access token.
+    Generate a short-lived JWT access token (default: 15 minutes).
 
-    Parameters:
-        subject: The subject (usually user ID) to encode in the token
-        expires_delta: Optional custom expiration time
-
-    Returns:
-        Encoded JWT token string
+    This token is stored in an httpOnly cookie and used for authenticating requests.
+    Short expiry limits the damage if a token is somehow leaked.
     """
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
@@ -70,22 +48,73 @@ def create_access_token(subject: str | Any, expires_delta: timedelta | None = No
             minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
         )
 
-    to_encode = {"exp": expire, "sub": str(subject)}
-    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
-    return encoded_jwt
+    to_encode = {
+        "exp": expire,
+        "sub": str(subject),
+        "type": "access",
+    }
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def create_refresh_token(subject: str | Any) -> tuple[str, str]:
+    """
+    Generate a longer-lived refresh token (default: 7 days).
+
+    Returns (encoded_token, jti) where jti is a unique token ID used as the
+    Redis key so we can revoke individual refresh tokens on logout.
+    """
+    expire = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    jti = str(uuid.uuid4())
+
+    to_encode = {
+        "exp": expire,
+        "sub": str(subject),
+        "type": "refresh",
+        "jti": jti,
+    }
+    token = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    return token, jti
+
+
+def set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
+    """
+    Set access and refresh tokens as httpOnly cookies on the response.
+
+    httpOnly=True  -> JavaScript cannot read these cookies (prevents XSS token theft)
+    secure=False   -> Set to True in production (only send over HTTPS)
+    samesite="lax" -> Cookie sent on same-site requests and top-level navigations,
+                      but NOT on cross-site POST requests (CSRF protection)
+    """
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite="lax",
+        domain=settings.COOKIE_DOMAIN,
+        path="/",
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token,
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite="lax",
+        domain=settings.COOKIE_DOMAIN,
+        path="/",
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+    )
+
+
+def clear_auth_cookies(response: Response) -> None:
+    """Remove auth cookies by setting them to expire immediately."""
+    response.delete_cookie(key="access_token", path="/", domain=settings.COOKIE_DOMAIN)
+    response.delete_cookie(key="refresh_token", path="/", domain=settings.COOKIE_DOMAIN)
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """
-    Verify a plain password against its hash.
-
-    Parameters:
-        plain_password: The password to verify
-        hashed_password: The stored password hash
-
-    Returns:
-        True if password matches, False otherwise
-    """
+    """Verify a plain password against its hash."""
     try:
         return pwd_context.verify(plain_password, hashed_password)
     except Exception as e:
@@ -97,23 +126,14 @@ def get_password_hash(password: str) -> str:
     """
     Hash a password for secure storage.
 
-    Parameters:
-        password: Plain text password to hash
-
-    Returns:
-        Hashed password string
-        
-    Raises:
-        ValueError: If password exceeds bcrypt 72-byte limit
+    Raises ValueError if password exceeds bcrypt 72-byte limit.
     """
-    # Validate password length (bcrypt limit is 72 bytes)
     password_bytes = password.encode('utf-8')
     if len(password_bytes) > 72:
         raise ValueError(
-            f"Password is {len(password_bytes)} bytes, but bcrypt maximum is 72 bytes. "
-            f"Consider truncating or using a different hashing algorithm."
+            f"Password is {len(password_bytes)} bytes, but bcrypt maximum is 72 bytes."
         )
-    
+
     try:
         return pwd_context.hash(password)
     except Exception as e:

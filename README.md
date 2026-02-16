@@ -14,14 +14,17 @@ Flashfood Tracker is a full-stack application that reverse-engineers the Flashfo
 
 ### Key Features
 
-- ✅ **User Authentication** - Secure JWT-based auth with email/password
+- ✅ **User Authentication** - httpOnly cookie-based JWT auth with refresh token rotation
+- 🔑 **Google OAuth 2.0** - Sign in with Google using Authorization Code flow
+- 🛡️ **Security Hardened** - Rate limiting, CSRF protection, Redis-backed token revocation
 - 📍 **Multi-City Support** - Calgary, Vancouver, Toronto, Edmonton, Waterloo/Kitchener
 - 🔔 **Real-Time Notifications** - WebSocket push notifications for new deals
 - 📧 **Email Alerts** - Customizable email notifications via Resend
-- 📊 **Price History Tracking** - Track price changes over time
+- 📊 **Price History Tracking** - Track price changes over time with Power BI integration
 - 🔍 **Advanced Filtering** - Filter by city, category, discount percentage, and search
 - 🎨 **Modern UI** - Responsive design with Tailwind CSS
 - 🐳 **Containerized** - Full Docker Compose setup for local development
+- 📈 **Analytics Views** - Pre-built PostgreSQL views for Power BI dashboards
 
 ## 🏗️ Architecture
 
@@ -40,8 +43,10 @@ Flashfood Tracker is a full-stack application that reverse-engineers the Flashfo
 - FastAPI (Python) for REST API
 - SQLAlchemy for ORM
 - PostgreSQL for data persistence
-- Redis for caching
+- Redis for caching and token revocation
 - APScheduler for background tasks
+- Authlib for Google OAuth 2.0
+- SlowAPI for rate limiting
 - Resend for email notifications
 - HTTPX for async HTTP requests
 
@@ -77,7 +82,10 @@ flashfood-tracker/
 │   ├── requirements.txt
 │   └── Dockerfile
 │
-├── docker-compose.yml        # Local development setup
+├── docker-compose.yml        # Production deployment setup
+├── docker-compose.local.yml  # Local development (PostgreSQL + Redis)
+├── analytics_views.sql       # Power BI analytics views
+├── .github/dependabot.yml    # Automated dependency updates
 ├── railway.toml              # Railway deployment config
 └── README.md                 # This file
 ```
@@ -174,8 +182,12 @@ flashfood-tracker/
 
 ### Authentication Endpoints
 
-- `POST /api/v1/auth/register` - Register new user
-- `POST /api/v1/auth/login` - Login with email/password
+- `POST /api/v1/auth/register` - Register new user (sets httpOnly cookies)
+- `POST /api/v1/auth/login` - Login with email/password (sets httpOnly cookies)
+- `POST /api/v1/auth/refresh` - Refresh access token using refresh token cookie
+- `POST /api/v1/auth/logout` - Logout and revoke refresh token
+- `GET /api/v1/auth/google` - Initiate Google OAuth 2.0 login
+- `GET /api/v1/auth/google/callback` - Google OAuth callback handler
 - `GET /api/v1/auth/me` - Get current user profile
 
 ### Store Endpoints
@@ -242,9 +254,14 @@ The application uses PostgreSQL with the following main tables:
 
 ## 🔐 Security Considerations
 
-- Passwords are hashed using bcrypt
-- JWT tokens for secure authentication
-- CORS configured for frontend domain
+- **httpOnly Cookie Auth** - JWTs stored in httpOnly cookies (not localStorage), preventing XSS token theft
+- **Refresh Token Rotation** - Short-lived access tokens (15 min) with Redis-backed refresh tokens (7 days)
+- **Google OAuth 2.0** - Server-side Authorization Code flow with CSRF state verification
+- **Rate Limiting** - Auth endpoints rate-limited (5/min login, 3/min register) via SlowAPI
+- **Token Revocation** - Refresh tokens stored in Redis with JTI, revoked on logout
+- **Dependency Scanning** - Dependabot monitors pip and npm dependencies weekly
+- Passwords hashed using bcrypt
+- CORS configured with explicit origins (credentials mode)
 - Environment variables for sensitive data
 - SQL injection protection via SQLAlchemy
 - Input validation with Pydantic
@@ -255,7 +272,6 @@ The application uses PostgreSQL with the following main tables:
 - [ ] Advanced price drop alert algorithms
 - [ ] Map view of stores using Mapbox
 - [ ] Product favorites and watchlists
-- [ ] Advanced analytics dashboard
 - [ ] SMS notifications via Twilio
 - [ ] Admin panel for monitoring
 - [ ] GitHub Actions CI/CD pipeline
@@ -271,7 +287,9 @@ Built as a portfolio project to demonstrate full-stack development skills for in
 **Technical Highlights:**
 - Reverse-engineered mobile API using network inspection
 - Designed scalable PostgreSQL schema with proper relationships
-- Implemented JWT authentication from scratch
+- Implemented httpOnly cookie-based JWT auth with refresh token rotation
+- Built Google OAuth 2.0 with server-side Authorization Code flow
+- Created PostgreSQL analytics views for Power BI dashboards
 - Built real-time features using WebSockets
 - Integrated third-party email service (Resend)
 - Containerized with Docker for consistent deployments

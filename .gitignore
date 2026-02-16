@@ -57,6 +57,10 @@ coverage.xml
 # VS Code
 .vscode/
 
+# Virtual environments
+venv/
+backend/venv/
+
 # Local files
 storage.json
 

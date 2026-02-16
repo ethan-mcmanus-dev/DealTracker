@@ -16,23 +16,20 @@ class User(Base):
     """
     User account model.
 
-    Attributes:
-        id: Primary key
-        email: Unique email address for authentication
-        hashed_password: Bcrypt hashed password
-        full_name: User's display name
-        is_active: Account status flag
-        is_superuser: Admin privilege flag
-        created_at: Account creation timestamp
-        updated_at: Last update timestamp
+    Supports both email/password and OAuth authentication.
+    OAuth users (e.g. Google) will have oauth_provider set and
+    hashed_password will be null.
     """
 
     __tablename__ = "user"
 
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True, nullable=False)
-    hashed_password = Column(String, nullable=False)
+    hashed_password = Column(String, nullable=True)  # Null for OAuth-only users
     full_name = Column(String, nullable=True)
+    avatar_url = Column(String, nullable=True)
+    oauth_provider = Column(String, nullable=True)  # "google" or null for email/password
+    oauth_provider_id = Column(String, nullable=True)  # Provider's unique user ID
     is_active = Column(Boolean, default=True, nullable=False)
     is_superuser = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)

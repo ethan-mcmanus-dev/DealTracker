@@ -8,6 +8,8 @@ export interface User {
   full_name: string | null;
   is_active: boolean;
   is_superuser: boolean;
+  avatar_url: string | null;
+  oauth_provider: string | null;
   created_at: string;
   updated_at: string;
 }

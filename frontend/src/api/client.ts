@@ -1,7 +1,10 @@
 /**
  * API client for communicating with the FastAPI backend.
  *
- * Handles authentication, request/response formatting, and error handling.
+ * Uses httpOnly cookies for authentication (set by the backend).
+ * The browser handles cookie storage and sending automatically —
+ * we just need withCredentials: true so cookies are included
+ * on cross-origin requests (frontend :5173 → backend :8000).
  */
 
 import axios from 'axios';
@@ -17,44 +20,93 @@ import type {
   AuthResponse,
 } from '../types';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 const API_V1_PREFIX = '/api/v1';
 
 /**
  * Axios instance configured for API requests.
+ *
+ * withCredentials: true is critical — it tells the browser to include
+ * cookies when making requests to a different origin. Without it,
+ * the httpOnly auth cookies set by the backend would be ignored.
  */
 const apiClient: AxiosInstance = axios.create({
   baseURL: `${API_BASE_URL}${API_V1_PREFIX}`,
   headers: {
     'Content-Type': 'application/json',
   },
+  withCredentials: true,
 });
 
-/**
- * Add authentication token to requests if available.
- */
-apiClient.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('access_token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+// Track whether we're currently refreshing to avoid infinite loops
+let isRefreshing = false;
+let failedQueue: Array<{
+  resolve: (value?: unknown) => void;
+  reject: (reason?: unknown) => void;
+}> = [];
+
+const processQueue = (error: unknown | null) => {
+  failedQueue.forEach((prom) => {
+    if (error) {
+      prom.reject(error);
+    } else {
+      prom.resolve();
     }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
+  });
+  failedQueue = [];
+};
 
 /**
- * Handle authentication errors globally.
+ * Response interceptor: handles token expiry gracefully.
+ *
+ * When a request gets a 401, instead of immediately logging the user out,
+ * we try to refresh the access token first. If refresh succeeds, we retry
+ * the original request. Only if refresh also fails do we redirect to login.
+ *
+ * The queue mechanism ensures that if multiple requests fail simultaneously
+ * (e.g. the dashboard loads 3 APIs at once), we only refresh once and
+ * retry all of them after.
  */
 apiClient.interceptors.response.use(
   (response) => response,
-  (error: AxiosError) => {
-    if (error.response?.status === 401) {
-      // Clear token and redirect to login
-      localStorage.removeItem('access_token');
-      window.location.href = '/login';
+  async (error: AxiosError) => {
+    const originalRequest = error.config as typeof error.config & { _retry?: boolean };
+
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
+      // Don't try to refresh if the failing request IS the refresh endpoint
+      // or /auth/me (which is called on mount to check if we're logged in)
+      if (
+        originalRequest.url?.includes('/auth/refresh') ||
+        originalRequest.url?.includes('/auth/me')
+      ) {
+        return Promise.reject(error);
+      }
+
+      if (isRefreshing) {
+        // Another refresh is already in progress — queue this request
+        return new Promise((resolve, reject) => {
+          failedQueue.push({ resolve, reject });
+        }).then(() => apiClient(originalRequest));
+      }
+
+      originalRequest._retry = true;
+      isRefreshing = true;
+
+      try {
+        await apiClient.post('/auth/refresh');
+        processQueue(null);
+        // Retry the original request with the new cookie
+        return apiClient(originalRequest);
+      } catch (refreshError) {
+        processQueue(refreshError);
+        // Don't redirect here — let the AuthContext handle navigation.
+        // A hard redirect causes infinite loops when the user isn't logged in.
+        return Promise.reject(refreshError);
+      } finally {
+        isRefreshing = false;
+      }
     }
+
     return Promise.reject(error);
   }
 );
@@ -65,6 +117,7 @@ apiClient.interceptors.response.use(
 export const authApi = {
   /**
    * Register a new user account.
+   * The backend sets auth cookies automatically on the response.
    */
   register: async (data: RegisterRequest): Promise<User> => {
     const response = await apiClient.post<User>('/auth/register', data);
@@ -73,6 +126,7 @@ export const authApi = {
 
   /**
    * Login with email and password.
+   * The backend sets httpOnly cookies — we don't need to store anything.
    */
   login: async (data: LoginRequest): Promise<AuthResponse> => {
     const formData = new FormData();
@@ -84,9 +138,6 @@ export const authApi = {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
     });
-
-    // Store token in localStorage
-    localStorage.setItem('access_token', response.data.access_token);
 
     return response.data;
   },
@@ -100,10 +151,14 @@ export const authApi = {
   },
 
   /**
-   * Logout by clearing stored token.
+   * Logout — tells the backend to clear cookies and revoke the refresh token.
    */
-  logout: (): void => {
-    localStorage.removeItem('access_token');
+  logout: async (): Promise<void> => {
+    try {
+      await apiClient.post('/auth/logout');
+    } catch {
+      // Even if the request fails, we still want to redirect to login
+    }
   },
 };
 
@@ -111,9 +166,6 @@ export const authApi = {
  * Store API endpoints.
  */
 export const storeApi = {
-  /**
-   * List all stores with optional filters.
-   */
   listStores: async (params?: {
     city?: string;
     max_distance_km?: number;
@@ -122,9 +174,6 @@ export const storeApi = {
     return response.data;
   },
 
-  /**
-   * Get a specific store by ID.
-   */
   getStore: async (storeId: number): Promise<Store> => {
     const response = await apiClient.get<Store>(`/stores/${storeId}`);
     return response.data;
@@ -135,9 +184,6 @@ export const storeApi = {
  * Product (deals) API endpoints.
  */
 export const productApi = {
-  /**
-   * List all products with optional filters.
-   */
   listProducts: async (params?: {
     city?: string;
     store_id?: number;
@@ -151,17 +197,11 @@ export const productApi = {
     return response.data;
   },
 
-  /**
-   * Get a specific product with price history.
-   */
   getProduct: async (productId: number): Promise<ProductWithHistory> => {
     const response = await apiClient.get<ProductWithHistory>(`/products/${productId}`);
     return response.data;
   },
 
-  /**
-   * Get list of all product categories.
-   */
   getCategories: async (): Promise<string[]> => {
     const response = await apiClient.get<string[]>('/products/categories/list');
     return response.data;
@@ -172,30 +212,17 @@ export const productApi = {
  * User preference API endpoints.
  */
 export const preferenceApi = {
-  /**
-   * Get current user's preferences.
-   */
   getPreferences: async (): Promise<UserPreference> => {
     const response = await apiClient.get<UserPreference>('/preferences/');
     return response.data;
   },
 
-  /**
-   * Update user preferences.
-   */
   updatePreferences: async (
     data: Partial<Omit<UserPreference, 'id' | 'user_id' | 'created_at' | 'updated_at'>>
   ): Promise<UserPreference> => {
     const response = await apiClient.patch<UserPreference>('/preferences/', data);
     return response.data;
   },
-};
-
-/**
- * Check if user is authenticated.
- */
-export const isAuthenticated = (): boolean => {
-  return !!localStorage.getItem('access_token');
 };
 
 export default apiClient;

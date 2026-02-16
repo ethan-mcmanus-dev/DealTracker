@@ -45,6 +45,8 @@ class UserResponse(UserBase):
 
     id: int
     is_superuser: bool
+    avatar_url: Optional[str] = None
+    oauth_provider: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

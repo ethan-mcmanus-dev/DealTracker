@@ -1,0 +1,44 @@
+# Local development: PostgreSQL + Redis only
+# Backend runs natively with Python for faster iteration
+#
+# Usage:
+#   docker compose -f docker-compose.local.yml up -d
+#   docker compose -f docker-compose.local.yml down
+#
+# Data persists in Docker volumes across restarts.
+# To wipe data: docker compose -f docker-compose.local.yml down -v
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: flashfood-postgres
+    environment:
+      POSTGRES_USER: flashfood
+      POSTGRES_PASSWORD: flashfood_password
+      POSTGRES_DB: flashfood
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flashfood"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: flashfood-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  postgres_data:
+  redis_data:

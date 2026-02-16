@@ -230,7 +230,7 @@ TIME: 00:00  ──────────────────────�
        │  GET https://app.shopper.flashfood.com/      │
        │      api/v1/stores                           │
        │  Headers:                                    │
-       │    x-ff-api-key: wEqsr63WozvJwNV4XKPv        │
+       │    x-ff-api-key: ${FLASHFOOD_API_KEY}         │
        │    flashfood-app-info: app/shopper,...       │
        └──────┬───────────────────────────────────────┘
               │

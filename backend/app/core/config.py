@@ -29,7 +29,20 @@ class Settings(BaseSettings):
     # Security
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15  # Short-lived access tokens
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    # Cookie settings
+    COOKIE_SECURE: bool = False  # True in production (HTTPS only)
+    COOKIE_DOMAIN: str | None = None  # None = current domain (works for localhost)
+
+    # Google OAuth
+    GOOGLE_CLIENT_ID: str | None = None
+    GOOGLE_CLIENT_SECRET: str | None = None
+    GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
+
+    # Frontend URL (for OAuth redirects back to the SPA)
+    FRONTEND_URL: str = "http://localhost:5173"
 
     # Database - Railway provides DATABASE_URL directly
     DATABASE_URL: str | None = None
@@ -143,7 +156,7 @@ class Settings(BaseSettings):
     EMAIL_FROM: str = "onboarding@resend.dev"
 
     # Flashfood API
-    FLASHFOOD_API_KEY: str = "wEqsr63WozvJwNV4XKPv"
+    FLASHFOOD_API_KEY: str
     FLASHFOOD_BASE_URL: str = "https://app.shopper.flashfood.com/api/v1"
     FLASHFOOD_POLL_INTERVAL_SECONDS: int = 300  # 5 minutes for production
 
