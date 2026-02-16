@@ -37,5 +37,5 @@ apscheduler==3.10.4
 websockets==13.1
 
 # Utilities
-pydantic[email]==2.10.2
+pydantic[email]==2.12.5
 pydantic-settings==2.6.1
