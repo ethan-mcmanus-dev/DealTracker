@@ -20,7 +20,7 @@ authlib==1.4.1
 slowapi==0.1.9
 
 # Email
-resend==2.4.0
+resend==2.22.0
 
 # HTTP Client
 httpx==0.27.2
